@@ -65,6 +65,12 @@ This library provides Node.js's [http.Agent](https://nodejs.org/api/http.html#ht
 
 `request-filtering-agent` works with these libraries!
 
+### Using with a proxy
+
+The agent validates the IP address of the host it connects to.
+When a request goes through a proxy (for example, axios picks up the `HTTP_PROXY`/`HTTPS_PROXY` environment variables), the agent connects to the proxy, so it validates the proxy's address, not the final destination.
+Restricting destinations behind the proxy is the proxy's responsibility.
+
 ## Install
 
 Install with [npm](https://www.npmjs.com/):
