@@ -378,6 +378,22 @@ const createConnectionErrorSocket = (
     return socket;
 };
 
+// Why this check is needed:
+// A Unix domain socket (or a Windows named pipe) has no IP address, and Node.js connects to it without DNS lookup.
+// So neither the built-in checks nor filter can validate the destination.
+// This library does not support it, and blocks it regardless of the options instead of connecting without validation.
+//
+// http.Agent sets `socketPath` of the request to `path`, and net.connect() prefers `path` to `host` and `port`.
+// `path` is not the path of the URL here. http.Agent always clears it.
+const validateConnectionType = (options: TcpNetConnectOpts & { path?: string | null }): undefined | Error => {
+    if (options.path) {
+        return new Error(
+            "Connecting to a Unix domain socket is not allowed. Because, It has no IP address to validate."
+        );
+    }
+    return;
+};
+
 /**
  * A subclass of http.Agent with request filtering
  */
@@ -393,6 +409,10 @@ export class RequestFilteringHttpAgent extends http.Agent {
     // https://nodejs.org/api/http.html#http_agent_createconnection_options_callback
     // https://nodejs.org/api/net.html#net_net_createconnection_options_connectlistener
     createConnection(options: TcpNetConnectOpts, connectionListener?: (error: Error | null, socket: Duplex) => void) {
+        const connectionTypeError = validateConnectionType(options);
+        if (connectionTypeError) {
+            return createConnectionErrorSocket(connectionTypeError, connectionListener);
+        }
         const { host } = options;
         if (host !== undefined) {
             // Direct ip address request without dns-lookup
@@ -426,6 +446,10 @@ export class RequestFilteringHttpsAgent extends https.Agent {
     // https://nodejs.org/api/http.html#http_agent_createconnection_options_callback
     // https://nodejs.org/api/net.html#net_net_createconnection_options_connectlistener
     createConnection(options: TcpNetConnectOpts, connectionListener?: (error: Error | null, socket: Duplex) => void) {
+        const connectionTypeError = validateConnectionType(options);
+        if (connectionTypeError) {
+            return createConnectionErrorSocket(connectionTypeError, connectionListener);
+        }
         const { host } = options;
         if (host !== undefined) {
             // Direct ip address request without dns-lookup

@@ -85,6 +85,13 @@ sequenceDiagram
     Note over Agent,Dest: The agent does not validate the destination's IP address.<br/>The proxy decides which destinations are allowed.
 ```
 
+### Unix domain sockets are not supported
+
+This library validates IP addresses, but a Unix domain socket (and a Windows named pipe) has no IP address to validate.
+So, the agent always blocks a connection to it, even if `allowPrivateIPAddress` is `true` or `filter` is defined.
+
+If you need to connect to a Unix domain socket, use Node.js's `http.Agent` for that request. Do not use it for a URL that comes from user input.
+
 ## Install
 
 Install with [npm](https://www.npmjs.com/):
