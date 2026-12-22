@@ -10,6 +10,8 @@ import {
 import * as http from "node:http";
 import * as https from "node:https";
 import * as os from "node:os";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { startTestDnsServer, type DnsRecords, type TestDnsServer } from "./helper/dns-server.ts";
 import * as net from "node:net";
 
@@ -599,6 +601,67 @@ describe("request-filtering-agent", function () {
             req.on("response", () => {
                 reject(new Error("SHOULD NOT BE CALLED"));
             });
+        });
+    });
+    describe("Unix domain socket", () => {
+        let socketDir: string;
+        let socketPath: string;
+        let socketServer: net.Server;
+        let connectionCount = 0;
+        beforeEach(async () => {
+            connectionCount = 0;
+            socketDir = fs.mkdtempSync(path.join(os.tmpdir(), "rfa-"));
+            // Windows uses a named pipe instead of a file
+            socketPath =
+                process.platform === "win32"
+                    ? `\\\\.\\pipe\\${path.basename(socketDir)}`
+                    : path.join(socketDir, "test.sock");
+            socketServer = http.createServer((_req, res) => res.end("ok"));
+            socketServer.on("connection", () => {
+                connectionCount++;
+            });
+            await new Promise<void>((resolve) => socketServer.listen(socketPath, resolve));
+        });
+        afterEach(async () => {
+            await new Promise((resolve) => socketServer.close(resolve));
+            fs.rmSync(socketDir, { recursive: true, force: true });
+        });
+        const request = (client: typeof http | typeof https, options: https.RequestOptions) => {
+            return new Promise<number | undefined>((resolve, reject) => {
+                const req = client.get({ ...options, timeout: 2000 }, (res) => {
+                    res.resume();
+                    resolve(res.statusCode);
+                });
+                req.on("timeout", () => req.destroy(new Error("timeout")));
+                req.on("error", reject);
+            });
+        };
+        it("should be reachable without the filtering agent", async () => {
+            assert.equal(await request(http, { socketPath, agent: new http.Agent() }), 200);
+            assert.equal(connectionCount, 1);
+        });
+        it("should block the connection by default", async () => {
+            const agent = new RequestFilteringHttpAgent();
+            await assert.rejects(request(http, { socketPath, agent }), /Unix domain socket is not allowed/);
+            assert.equal(connectionCount, 0);
+        });
+        it("should block the connection of the https agent", async () => {
+            const agent = new RequestFilteringHttpsAgent();
+            await assert.rejects(request(https, { socketPath, agent }), /Unix domain socket is not allowed/);
+            assert.equal(connectionCount, 0);
+        });
+        it("should block the connection even if the options allow any IP address", async () => {
+            const agent = new RequestFilteringHttpAgent({
+                allowPrivateIPAddress: true,
+                allowMetaIPAddress: true,
+                filter: () => true
+            });
+            await assert.rejects(request(http, { socketPath, agent }), /Unix domain socket is not allowed/);
+            assert.equal(connectionCount, 0);
+        });
+        it("should not block a request that has a URL path", async () => {
+            const agent = new RequestFilteringHttpAgent({ allowPrivateIPAddress: true });
+            assert.equal(await request(http, { host: "127.0.0.1", port: TEST_PORT, path: "/a/b?c=d", agent }), 200);
         });
     });
     it("IPv4: should not request because it is meta/unspecified IP", async () => {
